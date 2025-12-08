@@ -6,7 +6,7 @@ use serde_json::Value;
 use sqlx::{PgPool, Row};
 
 pub async fn handle_get_all_events(
-    data: Value,
+    _data: Value,
     pool: &PgPool,
     request_id: String,
 ) -> Result<(), String> {
@@ -165,7 +165,8 @@ pub async fn handle_get_event_by_id(
         }
     };
 
-    let outcomes = match sqlx::query!(
+    let outcomes = match sqlx::query_as!(
+        OutcomeTable,
         r#"
         SELECT id, event_id, name, status, img_url
         FROM outcomes
@@ -339,7 +340,8 @@ pub async fn handle_search_events(
 
     for event_json in &events {
         let event_id = event_json["id"].as_i64().unwrap();
-        let outcomes = match sqlx::query!(
+        let outcomes = match sqlx::query_as!(
+            OutcomeTable,
             r#"
             SELECT id, event_id, name, status, img_url
             FROM outcomes

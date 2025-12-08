@@ -1,7 +1,6 @@
 use crate::dead_letter;
 use crate::handlers;
 use fred::prelude::*;
-use fred::types::XReadResponse;
 use log::{error, info};
 use redis_client::RedisManager;
 use serde_json::Value;
