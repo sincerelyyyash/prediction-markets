@@ -872,6 +872,7 @@ async fn handle_close_event_markets(
     }
 }
 
+
 async fn send_response(request_id: String, response: RedisResponse<Value>) -> Result<(), String> {
     let redis_manager =
         RedisManager::global().ok_or_else(|| "Redis manager not initialized".to_string())?;

@@ -16,7 +16,7 @@ pub use bookmark_handlers::{
 };
 pub use common::send_read_response;
 pub use db_event_handlers::handle_db_event;
-pub use event_handlers::{handle_get_all_events, handle_get_event_by_id, handle_search_events};
+pub use event_handlers::{handle_get_all_events, handle_get_all_markets_for_sync, handle_get_event_by_id, handle_search_events};
 pub use order_handlers::{
     handle_get_order_by_id, handle_get_orders_by_market, handle_get_orders_by_user,
 };

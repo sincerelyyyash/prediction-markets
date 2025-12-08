@@ -2,7 +2,7 @@ use super::common::{send_read_response, CACHE_TTL_EVENTS, CACHE_TTL_SEARCH};
 use crate::models::{MarketTable, OutcomeTable};
 use log::{info, warn};
 use redis_client::{RedisManager, RedisResponse};
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::{PgPool, Row};
 
 pub async fn handle_get_all_events(
@@ -461,4 +461,70 @@ async fn build_outcome_json(
             })
         }).collect::<Vec<_>>()
     }))
+}
+
+pub async fn handle_get_all_markets_for_sync(
+    _data: Value,
+    pool: &PgPool,
+    request_id: String,
+) -> Result<(), String> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT 
+            e.id as event_id,
+            o.id as outcome_id,
+            m.id as market_id,
+            m.side as market_side
+        FROM events e
+        JOIN outcomes o ON o.event_id = e.id
+        JOIN markets m ON m.outcome_id = o.id
+        WHERE e.status != 'resolved'
+        ORDER BY e.id, o.id, m.id
+        "#
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("Failed to fetch markets: {}", e))?;
+
+    use std::collections::HashMap;
+    let mut events_map: HashMap<i64, HashMap<i64, (Option<i64>, Option<i64>)>> = HashMap::new();
+
+    for row in rows {
+        let event_outcomes = events_map.entry(row.event_id).or_default();
+        let outcome_markets = event_outcomes.entry(row.outcome_id).or_default();
+        
+        if row.market_side.eq_ignore_ascii_case("yes") {
+            outcome_markets.0 = Some(row.market_id);
+        } else if row.market_side.eq_ignore_ascii_case("no") {
+            outcome_markets.1 = Some(row.market_id);
+        }
+    }
+
+    let mut events_data = Vec::new();
+    for (event_id, outcomes_map) in events_map {
+        let mut outcomes = Vec::new();
+        for (outcome_id, (yes_market_id, no_market_id)) in outcomes_map {
+            if let (Some(yes_id), Some(no_id)) = (yes_market_id, no_market_id) {
+                outcomes.push(json!({
+                    "outcome_id": outcome_id,
+                    "yes_market_id": yes_id,
+                    "no_market_id": no_id
+                }));
+            }
+        }
+        if !outcomes.is_empty() {
+            events_data.push(json!({
+                "event_id": event_id,
+                "outcomes": outcomes
+            }));
+        }
+    }
+
+    let response = RedisResponse::new(
+        200,
+        true,
+        "Markets fetched for sync",
+        json!({ "events": events_data }),
+    );
+    send_read_response(&request_id, response).await
 }

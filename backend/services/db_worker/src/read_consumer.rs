@@ -222,6 +222,9 @@ async fn process_messages(
             "get_for_you_markets" => {
                 handlers::handle_get_for_you_markets(data, pool, request_id.clone()).await
             }
+            "get_all_markets_for_sync" => {
+                handlers::handle_get_all_markets_for_sync(data, pool, request_id.clone()).await
+            }
             _ => {
                 error!("Unknown read action: {}", action);
                 let error_response = redis_client::RedisResponse::new(
