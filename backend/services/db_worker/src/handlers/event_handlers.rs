@@ -1,5 +1,5 @@
-use super::common::{CACHE_TTL_EVENTS, CACHE_TTL_SEARCH, send_read_response};
-use crate::models::OutcomeTable;
+use super::common::{send_read_response, CACHE_TTL_EVENTS, CACHE_TTL_SEARCH};
+use crate::models::{MarketTable, OutcomeTable};
 use log::{info, warn};
 use redis_client::{RedisManager, RedisResponse};
 use serde_json::Value;
@@ -64,6 +64,23 @@ pub async fn handle_get_all_events(
             }
         };
 
+        let mut outcomes_with_markets = Vec::new();
+        for o in outcomes {
+            match build_outcome_json(o, pool).await {
+                Ok(outcome_json) => outcomes_with_markets.push(outcome_json),
+                Err(e) => {
+                    let error_response = RedisResponse::new(
+                        500,
+                        false,
+                        e.clone(),
+                        serde_json::json!(null),
+                    );
+                    send_read_response(&request_id, error_response).await?;
+                    return Err(e);
+                }
+            }
+        }
+
         events_with_outcomes.push(serde_json::json!({
             "id": event.id,
             "slug": event.slug,
@@ -75,15 +92,7 @@ pub async fn handle_get_all_events(
             "winning_outcome_id": event.winning_outcome_id,
             "created_by": event.created_by,
             "img_url": event.img_url,
-            "outcomes": outcomes.iter().map(|o| {
-                serde_json::json!({
-                    "id": o.id,
-                    "event_id": o.event_id,
-                    "name": &o.name,
-                    "status": &o.status,
-                    "img_url": o.img_url
-                })
-            }).collect::<Vec<_>>()
+            "outcomes": outcomes_with_markets
         }));
     }
 
@@ -181,6 +190,23 @@ pub async fn handle_get_event_by_id(
         }
     };
 
+    let mut outcomes_with_markets = Vec::new();
+    for o in outcomes {
+        match build_outcome_json(o, pool).await {
+            Ok(outcome_json) => outcomes_with_markets.push(outcome_json),
+            Err(e) => {
+                let error_response = RedisResponse::new(
+                    500,
+                    false,
+                    e.clone(),
+                    serde_json::json!(null),
+                );
+                send_read_response(&request_id, error_response).await?;
+                return Err(e);
+            }
+        }
+    }
+
     let response_data = serde_json::json!({
         "status": "success",
         "message": "Event fetched successfully",
@@ -196,15 +222,7 @@ pub async fn handle_get_event_by_id(
             "created_by": event.created_by,
             "img_url": event.img_url
         },
-        "outcomes": outcomes.iter().map(|o| {
-            serde_json::json!({
-                "id": o.id,
-                "event_id": o.event_id,
-                "name": o.name.as_str(),
-                "status": o.status.as_str(),
-                "img_url": o.img_url
-            })
-        }).collect::<Vec<_>>()
+        "outcomes": outcomes_with_markets
     });
 
     if let Some(redis_manager) = RedisManager::global() {
@@ -347,20 +365,23 @@ pub async fn handle_search_events(
         };
 
         let mut event_with_outcomes = event_json.clone();
-        event_with_outcomes["outcomes"] = serde_json::json!(
-            outcomes
-                .iter()
-                .map(|o| {
-                    serde_json::json!({
-                        "id": o.id,
-                        "event_id": o.event_id,
-                        "name": o.name.as_str(),
-                        "status": o.status.as_str(),
-                        "img_url": o.img_url
-                    })
-                })
-                .collect::<Vec<_>>()
-        );
+        let mut outcomes_with_markets = Vec::new();
+        for o in outcomes {
+            match build_outcome_json(o, pool).await {
+                Ok(outcome_json) => outcomes_with_markets.push(outcome_json),
+                Err(e) => {
+                    let error_response = RedisResponse::new(
+                        500,
+                        false,
+                        e.clone(),
+                        serde_json::json!(null),
+                    );
+                    send_read_response(&request_id, error_response).await?;
+                    return Err(e);
+                }
+            }
+        }
+        event_with_outcomes["outcomes"] = serde_json::json!(outcomes_with_markets);
         events_with_outcomes.push(event_with_outcomes);
     }
 
@@ -392,4 +413,50 @@ pub async fn handle_search_events(
     send_read_response(&request_id, response).await?;
     info!("Processed search_events request: request_id={}", request_id);
     Ok(())
+}
+
+async fn build_outcome_json(
+    outcome: OutcomeTable,
+    pool: &PgPool,
+) -> Result<serde_json::Value, String> {
+    let markets = sqlx::query_as!(
+        MarketTable,
+        r#"
+        SELECT id, outcome_id, side, last_price
+        FROM markets
+        WHERE outcome_id = $1
+        ORDER BY id ASC
+        "#,
+        outcome.id
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("Failed to fetch markets for outcome {}: {}", outcome.id, e))?;
+
+    let yes_market_id = markets
+        .iter()
+        .find(|m| m.side.eq_ignore_ascii_case("yes"))
+        .map(|m| m.id);
+    let no_market_id = markets
+        .iter()
+        .find(|m| m.side.eq_ignore_ascii_case("no"))
+        .map(|m| m.id);
+
+    Ok(serde_json::json!({
+        "id": outcome.id,
+        "event_id": outcome.event_id,
+        "name": outcome.name.as_str(),
+        "status": outcome.status.as_str(),
+        "img_url": outcome.img_url,
+        "yes_market_id": yes_market_id,
+        "no_market_id": no_market_id,
+        "markets": markets.iter().map(|m| {
+            serde_json::json!({
+                "id": m.id,
+                "outcome_id": m.outcome_id,
+                "side": m.side.as_str(),
+                "last_price": m.last_price
+            })
+        }).collect::<Vec<_>>()
+    }))
 }
