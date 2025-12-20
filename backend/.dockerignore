@@ -1,0 +1,43 @@
+# Rust build artifacts
+target/
+**/*.rs.bk
+*.pdb
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+logs/
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# SQLx offline data (needed for build, so we copy it)
+# services/db_worker/.sqlx/
+
+# Git
+.git/
+.gitignore
+
+# Documentation
+*.md
+!README.md
+
+# PM2
+ecosystem.config.js
+node_modules/
+
+# Scripts that aren't needed in Docker
+*.sh
+!run-migrations.sh

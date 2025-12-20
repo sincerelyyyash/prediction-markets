@@ -275,9 +275,62 @@ backend/
 - PostgreSQL database
 - Redis server
 
+### Running with Docker (Recommended)
+
+The easiest way to run the entire system is using Docker Compose:
+
+**First time setup:**
+```bash
+cd backend
+
+# 1. Start postgres and redis
+docker-compose up -d postgres redis
+
+# 2. Generate .sqlx metadata (one-time setup)
+docker-compose run --rm sqlx-prepare
+
+# 3. Build and start all services
+docker-compose up --build
+```
+
+**Subsequent runs:**
+```bash
+cd backend
+docker-compose up --build
+```
+
+The API server will be available at `http://localhost:8000`.
+
+**What each step does:**
+1. **postgres/redis**: Starts the database and cache services
+2. **sqlx-prepare**: Generates `.sqlx` metadata needed for Rust compile-time SQL checking (one-time)
+3. **up --build**: Builds and starts all services (server, engine, db-worker)
+
+**Environment Variables (Optional):**
+
+All services use defaults. To customize, create a `.env` file in the `backend` directory:
+
+```env
+POSTGRES_USER=predmarket
+POSTGRES_PASSWORD=your-password
+POSTGRES_DB=prediction_market
+JWT_SECRET=your-secret-key
+REDIS_URL=redis://127.0.0.1:6379
+DATABASE_URL=postgresql://predmarket:your-password@localhost:5432/prediction_market
+```
+
+**Docker Troubleshooting:**
+
+- **Build fails with ".sqlx directory not found"**: Run `docker-compose run --rm sqlx-prepare`
+- **PostgreSQL "database files are incompatible" error**: The volume contains data from an older PostgreSQL version. Remove the old volume: `docker-compose down -v` (⚠️ This deletes all data)
+- **Port conflicts**: Change ports in `.env` or `docker-compose.yml`
+- **Services won't start**: Check logs with `docker-compose logs`
+
+### Running Locally (Without Docker)
+
 ### Environment Variables
 
-Create a `.env` file in each service directory with:
+Create a `.env` file in the `backend` directory with:
 
 ```env
 DATABASE_URL=postgresql://user:password@localhost:5432/prediction_market
@@ -289,19 +342,19 @@ JWT_SECRET=your-secret-key
 
 **Start DB Worker:**
 ```bash
-cd services/db_worker
+cd backend/services/db_worker
 cargo run
 ```
 
 **Start Engine:**
 ```bash
-cd services/engine
+cd backend/services/engine
 cargo run
 ```
 
 **Start Server:**
 ```bash
-cd services/server
+cd backend/services/server
 cargo run
 ```
 

@@ -1,0 +1,196 @@
+services:
+  # PostgreSQL Database
+  # Note: If you get "database files are incompatible" error, remove the old volume:
+  # docker-compose down -v (removes all volumes)
+  postgres:
+    image: postgres:16-alpine
+    container_name: prediction-market-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-predmarket}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-predmarket123}
+      POSTGRES_DB: ${POSTGRES_DB:-prediction_market}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./services/db_worker/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-predmarket}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - prediction-market-network
+    restart: unless-stopped
+
+  # Redis Server
+  redis:
+    image: redis:7-alpine
+    container_name: prediction-market-redis
+    command: redis-server --appendonly yes
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - prediction-market-network
+    restart: unless-stopped
+
+  # DB Migration Runner (runs once to set up database)
+  db-migration:
+    image: postgres:16-alpine
+    container_name: prediction-market-migration
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-predmarket}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-predmarket123}
+      POSTGRES_DB: ${POSTGRES_DB:-prediction_market}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-predmarket}:${POSTGRES_PASSWORD:-predmarket123}@postgres:5432/${POSTGRES_DB:-prediction_market}
+    volumes:
+      - ./services/db_worker/migrations:/migrations:ro
+      - ./scripts/run-migrations.sh:/run-migrations.sh:ro
+    command: ["/bin/sh", "/run-migrations.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - prediction-market-network
+
+
+  # SQLx Metadata Generator (run this before building)
+  sqlx-prepare:
+    image: rustlang/rust:nightly-slim
+    container_name: prediction-market-sqlx-prepare
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-predmarket}:${POSTGRES_PASSWORD:-predmarket123}@postgres:5432/${POSTGRES_DB:-prediction_market}
+    volumes:
+      - .:/workspace
+      - cargo-cache:/usr/local/cargo/registry
+    working_dir: /workspace
+    command: >
+      /bin/bash -c "
+        if [ ! -d 'services/db_worker/.sqlx' ]; then
+          echo 'Generating .sqlx metadata...' &&
+          apt-get update -qq && apt-get install -y -qq pkg-config libssl-dev postgresql-client > /dev/null 2>&1 &&
+          cd services/db_worker &&
+          cargo install sqlx-cli --no-default-features --features postgres --locked > /dev/null 2>&1 &&
+          cargo sqlx prepare --database-url \"$$DATABASE_URL\" &&
+          echo '✓ .sqlx metadata generated successfully'
+        else
+          echo '✓ .sqlx directory already exists'
+        fi
+      "
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-migration:
+        condition: service_completed_successfully
+    networks:
+      - prediction-market-network
+    restart: "no"
+
+  # DB Worker Service
+  db-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: db-worker
+    container_name: prediction-market-db-worker
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-predmarket}:${POSTGRES_PASSWORD:-predmarket123}@postgres:5432/${POSTGRES_DB:-prediction_market}
+      REDIS_URL: redis://redis:6379
+      RUST_LOG: ${RUST_LOG:-info}
+      SQLX_OFFLINE: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      db-migration:
+        condition: service_completed_successfully
+    networks:
+      - prediction-market-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 256M
+
+  # Engine Service
+  engine:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: engine
+    container_name: prediction-market-engine
+    environment:
+      REDIS_URL: redis://redis:6379
+      RUST_LOG: ${RUST_LOG:-info}
+    depends_on:
+      redis:
+        condition: service_healthy
+      db-worker:
+        condition: service_started
+    networks:
+      - prediction-market-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 256M
+
+  # Server (API) Service
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: server
+    container_name: prediction-market-server
+    environment:
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-your-super-secret-jwt-key-change-in-production}
+      RUST_LOG: ${RUST_LOG:-info}
+    ports:
+      - "${SERVER_PORT:-8000}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      engine:
+        condition: service_started
+      db-worker:
+        condition: service_started
+    networks:
+      - prediction-market-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+        reservations:
+          memory: 512M
+
+networks:
+  prediction-market-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  cargo-cache:
+    driver: local
