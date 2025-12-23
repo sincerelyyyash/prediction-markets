@@ -112,7 +112,7 @@ async fn run() -> std::io::Result<()> {
                     ),
             )
     })
-    .bind(env::var("BIND_ADDRESS").unwrap_or_else(|_| "0.0.0.0:8000".to_string()))?
+    .bind(env::var("BIND_ADDRESS").unwrap_or_else(|_| "127.0.0.1:8000".to_string()))?
     .run()
     .await
 }
