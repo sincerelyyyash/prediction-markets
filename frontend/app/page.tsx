@@ -1,7 +1,9 @@
+import Hero from "@/Components/Landing/Hero";
+
 export default function Home() {
-    return (
-        <div>
-            <h1>Octamarket</h1>
-        </div>
-    );
+  return (
+    <main>
+      <Hero />
+    </main>
+  );
 }
