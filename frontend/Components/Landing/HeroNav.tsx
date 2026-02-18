@@ -4,11 +4,11 @@ export default function HeroNav() {
     return (
         <nav className="flex items-center justify-between mb-4 relative z-10 hero-animate">
 
-                <div className="flex items-center justify-center font-extrabold text-xl text-white -tracking-wide shrink-0 font-bitcount">
-                    Octamarket
-                </div>
+            <div className="flex items-center justify-center font-extrabold text-xl text-white -tracking-wide shrink-0 font-bitcount">
+                Octamarket
+            </div>
 
-                {/* <div className="hidden md:flex items-center gap-1 py-1 px-1.5">
+            {/* <div className="hidden md:flex items-center gap-1 py-1 px-1.5">
                     {NAV_LINKS.map((link) => (
                         <button
                             key={link}
